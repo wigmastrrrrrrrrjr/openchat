@@ -32,6 +32,7 @@ from .render import (
     clear_screen,
     context_estimate,
     dim,
+    err,
     muted,
     ok,
     print_footer,
@@ -258,7 +259,7 @@ def run_turn(cfg, session, prompt, provider, tools=None):
         if title and not title.startswith("["):
             session["title"] = title
     if result.get("error"):
-        print(red(f"error: {result['error']}"))
+        print("  " + err("× ") + red(f"error: {result['error']}"))
         session["messages"].append(
             {"role": "assistant", "content": f"[request failed: {result['error']}]"}
         )
@@ -298,7 +299,7 @@ def repl(cfg, session, provider, first_prompt=None, tools=None):
     if sys.stdout.isatty():
         boxed_banner(cfg, session)
     if session.get("messages"):
-        print(dim("resumed — replaying the conversation below"))
+        print("  " + muted("resumed · replaying the conversation"))
         render_history(session)
     pending = first_prompt or None
     while True:
@@ -307,11 +308,11 @@ def repl(cfg, session, provider, first_prompt=None, tools=None):
             pending = None
             if sys.stdout.isatty():
                 print()
-                print(bold(accent("› ")) + line)
+                print("  " + bold(accent("❯ ")) + line)
         else:
             if sys.stdout.isatty():
                 print()
-                prompt_text = input_ui.prompt(bold(accent("› ")))
+                prompt_text = input_ui.prompt("  " + bold(accent("❯ ")))
             else:
                 prompt_text = ""
             try:

@@ -21,7 +21,7 @@ const SECURITY = {
   "x-frame-options": "DENY",
   "referrer-policy": "same-origin",
   "strict-transport-security": "max-age=31536000; includeSubDomains",
-  "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "content-security-policy": "default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'none'; frame-ancestors 'none'; base-uri 'none'",
 };
 
 export default {
@@ -72,9 +72,11 @@ async function route(request, env) {
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic", "none"],
+      service_documentation: origin + "/docs",
     });
   }
 
+  if (path === "/docs") return docsPage(url.origin);
   if (path === "/") return landing(session, url);
   if (path === "/signup") return method === "POST" ? signup(request, env, url) : signupPage(url);
   if (path === "/login") return method === "POST" ? login(request, env, url) : loginPage(url);
@@ -346,6 +348,8 @@ button.danger { border-color:#7f2a2a; background:#2a1111; color:#ffc7c7; }
 table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); font-size:14px; vertical-align:top; }
 th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.05em; }
 code, .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; background:#0a1118; border:1px solid var(--line); border-radius:6px; padding:2px 6px; word-break:break-all; }
+pre { background:#0a1118; border:1px solid var(--line); border-radius:10px; padding:13px 15px; overflow-x:auto; font:12.5px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace; margin:10px 0; }
+pre code { background:none; border:0; padding:0; font-size:inherit; word-break:normal; }
 h1 + p { color:var(--muted); }
 hr { border:0; border-top:1px solid var(--line); margin:18px 0; }
 footer { color:var(--muted); font-size:12px; margin-top:26px; }
@@ -355,7 +359,7 @@ footer { color:var(--muted); font-size:12px; margin-top:26px; }
 <div class="wrap">
   <a class="brand" href="/"><div class="mark">C</div><div><div class="name">openchat</div><div class="tag">accounts · oauth</div></div></a>
   ${body}
-  <footer>openchat accounts · <a href="/">home</a> · OAuth 2.0</footer>
+  <footer>openchat accounts · <a href="/">home</a> · <a href="/docs">api docs</a> · OAuth 2.0</footer>
 </div>
 </body>
 </html>`,
@@ -386,8 +390,8 @@ function scopeLabel(scope) {
 function landing(session, url) {
   const msg = url.searchParams.get("msg");
   const actions = session
-    ? `<div class="row"><a class="btn" href="/account">Your account</a><a class="btn" href="/apps">OAuth apps</a><a class="btn" href="/keys">API keys</a></div>`
-    : `<div class="row"><a class="btn primary" href="/signup">Create an account</a><a class="btn" href="/login">Sign in</a></div>`;
+    ? `<div class="row"><a class="btn" href="/account">Your account</a><a class="btn" href="/apps">OAuth apps</a><a class="btn" href="/keys">API keys</a><a class="btn ghost" href="/docs">API docs</a></div>`
+    : `<div class="row"><a class="btn primary" href="/signup">Create an account</a><a class="btn" href="/login">Sign in</a><a class="btn ghost" href="/docs">API docs</a></div>`;
   return layout(
     session,
     "openchat accounts",
@@ -401,8 +405,173 @@ function landing(session, url) {
     <div class="card small muted">
       <b style="color:var(--text)">For app developers</b>
       <p>Create an app to get a client id and secret, choose permissions, and register callback URLs. Users see exactly what your app asks for before they approve it.</p>
+      <p><a href="/docs">Read the OAuth API documentation →</a></p>
     </div>`,
     msg
+  );
+}
+
+function docsPage(origin) {
+  const block = (text) => `<pre><code>${escapeHtml(text)}</code></pre>`;
+  const scopeRows = Object.entries(SCOPES)
+    .map(
+      ([scope, text]) =>
+        `<tr><td><code>${escapeHtml(scope)}</code></td><td class="small muted">${escapeHtml(text)}</td></tr>`
+    )
+    .join("");
+  const authExample = `GET ${origin}/authorize
+  ?response_type=code
+  &client_id=CLIENT_ID
+  &redirect_uri=https%3A%2F%2Fexample.com%2Fcallback
+  &scope=profile%3Aread%20chat
+  &state=RANDOM_STATE
+  &code_challenge=BASE64URL_SHA256_OF_VERIFIER
+  &code_challenge_method=S256`;
+  const tokenExample = `curl -s ${origin}/token \\
+  -H "content-type: application/x-www-form-urlencoded" \\
+  -d grant_type=authorization_code \\
+  -d client_id=CLIENT_ID \\
+  -d code=AUTHORIZATION_CODE \\
+  -d redirect_uri=https://example.com/callback \\
+  -d code_verifier=PKCE_VERIFIER`;
+  const refreshExample = `curl -s ${origin}/token \\
+  -H "content-type: application/x-www-form-urlencoded" \\
+  -d grant_type=refresh_token \\
+  -d client_id=CLIENT_ID \\
+  -d refresh_token=REFRESH_TOKEN`;
+  const keysExample = `curl -s ${origin}/api/keys \\
+  -H "authorization: Bearer ACCESS_TOKEN" \\
+  -H "content-type: application/json" \\
+  -d '{"label":"personal","provider":"free-ai-stuff","base":"https://api.example.com/v1","key":"sk-..."}'`;
+  const chatExample = `curl -s ${origin}/v1/chat \\
+  -H "authorization: Bearer ACCESS_TOKEN" \\
+  -H "content-type: application/json" \\
+  -d '{"model":"glm-5.3-flash","messages":[{"role":"user","content":"hello"}],"tools":[]}'`;
+  return layout(
+    null,
+    "OAuth API",
+    `<div class="card">
+      <h1>OAuth API</h1>
+      <p class="muted">Authorization Code flow with PKCE for apps that act on behalf of an openchat account. Browser-facing steps use forms; API calls use bearer tokens.</p>
+      <div class="row small"><a class="pill" href="#discovery">discovery</a><a class="pill" href="#flow">flow</a><a class="pill" href="#tokens">tokens</a><a class="pill" href="#api">api</a><a class="pill" href="#errors">errors</a><a class="pill" href="#security">security</a></div>
+      <p class="small muted">Base URL: <code>${escapeHtml(origin)}</code> · <a href="${escapeHtml(origin)}/.well-known/oauth-authorization-server">metadata</a></p>
+    </div>
+
+    <div class="card" id="discovery">
+      <h2 style="margin-top:0">Discovery</h2>
+      ${block(`GET ${origin}/.well-known/oauth-authorization-server`)}
+      <p class="small muted">Returns the issuer, endpoints, supported scopes, response/grant types, PKCE methods, and client authentication methods.</p>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Scopes</h2>
+      <table><thead><tr><th>scope</th><th>allows</th></tr></thead><tbody>${scopeRows}</tbody></table>
+      <p class="small muted">Request only what you need. Unknown or unregistered scopes fail the authorization request.</p>
+    </div>
+
+    <div class="card" id="flow">
+      <h2 style="margin-top:0">1. Register an app</h2>
+      <p>Open <a href="/apps/new">/apps/new</a> while signed in. Choose a name, callback URLs, and permissions. You receive a <code>client_id</code> and, for confidential clients, a <code>client_secret</code> shown once.</p>
+      <p class="small muted">Callback URLs must be HTTPS. HTTP is accepted only for <code>localhost</code> or <code>127.0.0.1</code> loopback (any port). Fragments and embedded credentials are rejected.</p>
+
+      <h2>2. Authorization request</h2>
+      ${block(authExample)}
+      <table><thead><tr><th>parameter</th><th>notes</th></tr></thead><tbody>
+        <tr><td><code>response_type</code></td><td>must be <code>code</code></td></tr>
+        <tr><td><code>client_id</code></td><td>public identifier from app registration</td></tr>
+        <tr><td><code>redirect_uri</code></td><td>exact match against a registered callback</td></tr>
+        <tr><td><code>scope</code></td><td>space-separated; defaults to all scopes the app registered</td></tr>
+        <tr><td><code>state</code></td><td>recommended; returned on the callback for CSRF checks</td></tr>
+        <tr><td><code>code_challenge</code></td><td>BASE64URL(SHA256(verifier)); required for public clients</td></tr>
+        <tr><td><code>code_challenge_method</code></td><td>must be <code>S256</code></td></tr>
+      </tbody></table>
+
+      <h2>3. User consent</h2>
+      <p>The user signs in, reviews the app name, owner and permissions, then approves or denies. Approval redirects to your callback with <code>code</code> and <code>state</code>; denial includes <code>error=access_denied</code>.</p>
+      <p class="small muted">The consent form is CSRF-protected. Do not automate it; open the authorization URL in a browser.</p>
+
+      <h2>4. Exchange the code</h2>
+      ${block(tokenExample)}
+      <p class="small muted">Confidential clients add <code>client_secret</code> (or HTTP Basic). Codes are single-use and expire after 5 minutes.</p>
+    </div>
+
+    <div class="card" id="tokens">
+      <h2 style="margin-top:0">Tokens</h2>
+      ${block(`{
+  "access_token": "oc_at_...",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "refresh_token": "oc_rt_...",
+  "scope": "profile:read chat"
+}`)}
+      <table><thead><tr><th>token</th><th>lifetime</th><th>notes</th></tr></thead><tbody>
+        <tr><td>authorization code</td><td>5 minutes</td><td>single use, bound to client + redirect + PKCE</td></tr>
+        <tr><td>access token</td><td>1 hour</td><td>Bearer; send only over HTTPS</td></tr>
+        <tr><td>refresh token</td><td>30 days</td><td>rotates on every use; the old one stops working</td></tr>
+      </tbody></table>
+      <h2>Refresh</h2>
+      ${block(refreshExample)}
+      <h2>Revoke</h2>
+      ${block(`curl -s ${origin}/revoke \\
+  -H "content-type: application/x-www-form-urlencoded" \\
+  -d token=REFRESH_TOKEN \\
+  -d client_id=CLIENT_ID`)}
+    </div>
+
+    <div class="card" id="api">
+      <h2 style="margin-top:0">API endpoints</h2>
+      <table><thead><tr><th>endpoint</th><th>method</th><th>scope</th></tr></thead><tbody>
+        <tr><td><code>/authorize</code></td><td>GET / POST</td><td>none (browser)</td></tr>
+        <tr><td><code>/token</code></td><td>POST</td><td>none</td></tr>
+        <tr><td><code>/userinfo</code></td><td>GET</td><td><code>profile:read</code></td></tr>
+        <tr><td><code>/revoke</code></td><td>POST</td><td>none</td></tr>
+        <tr><td><code>/api/me</code></td><td>GET</td><td><code>profile:read</code></td></tr>
+        <tr><td><code>/api/keys</code></td><td>GET</td><td><code>keys:read</code></td></tr>
+        <tr><td><code>/api/keys</code></td><td>POST</td><td><code>keys:write</code></td></tr>
+        <tr><td><code>/api/keys/:id</code></td><td>DELETE</td><td><code>keys:write</code></td></tr>
+        <tr><td><code>/v1/chat</code></td><td>POST</td><td><code>chat</code></td></tr>
+      </tbody></table>
+      <p class="small muted">Authenticate with <code>Authorization: Bearer ACCESS_TOKEN</code>. Expired tokens return <code>401</code>; refresh and retry.</p>
+
+      <h2>Who am I</h2>
+      ${block(`curl -s ${origin}/api/me -H "authorization: Bearer ACCESS_TOKEN"`)}
+      ${block(`{"id":"usr_...","username":"you","scope":"profile:read chat","created":1795132215}`)}
+
+      <h2>Add a provider key</h2>
+      ${block(keysExample)}
+      ${block(`{"id":"key_...","label":"personal","provider":"free-ai-stuff","base":"https://api.example.com/v1","masked":"sk-...abcd","created":1795132308}`)}
+      <p class="small muted">Keys are encrypted with AES-GCM at rest and only ever returned masked. Listing uses <code>GET /api/keys</code>; deletion uses <code>DELETE /api/keys/key_...</code>.</p>
+      <p class="small muted">Stored keys are available to apps through the key scopes. The hosted <code>/v1/chat</code> currently uses the service provider credential and does not select a stored user key.</p>
+
+      <h2>Chat</h2>
+      ${block(chatExample)}
+      ${block(`{"content":"hello","toolCalls":[],"provider":"upstream","model":"glm-5.3-flash"}`)}
+      <p class="small muted">Body fields: <code>messages</code>, optional <code>tools</code>, <code>model</code>, <code>temperature</code>. The response mirrors the hosted model endpoint.</p>
+    </div>
+
+    <div class="card" id="errors">
+      <h2 style="margin-top:0">Errors</h2>
+      <p>Token and API errors return JSON:</p>
+      ${block(`{"error":"invalid_grant","error_description":"..."}`)}
+      <table><thead><tr><th>status</th><th>error</th><th>meaning</th></tr></thead><tbody>
+        <tr><td>400</td><td><code>invalid_request</code> / <code>invalid_grant</code></td><td>missing parameter, bad code, expired code, PKCE or redirect mismatch</td></tr>
+        <tr><td>401</td><td><code>invalid_client</code> / <code>invalid_token</code></td><td>bad client credentials or missing/expired bearer token</td></tr>
+        <tr><td>403</td><td><code>insufficient_scope</code></td><td>token lacks the scope for this endpoint</td></tr>
+        <tr><td>429</td><td>login rate limit</td><td>too many failed sign-ins for that username; wait 15 minutes</td></tr>
+        <tr><td>500</td><td><code>server_misconfigured</code></td><td>service-side configuration problem</td></tr>
+      </tbody></table>
+    </div>
+
+    <div class="card" id="security">
+      <h2 style="margin-top:0">Security notes</h2>
+      <p class="small muted">Use <code>state</code> and verify it on the callback. Public clients must use PKCE S256; keep client secrets server-side. Tokens are stored hashed, refresh tokens rotate, and login attempts are rate limited. HTTPS is required for callbacks and endpoints; loopback callbacks are the only HTTP exception.</p>
+      <p class="small muted">This is OAuth 2.0, not OpenID Connect. No <code>id_token</code> or <code>nonce</code> is issued; use <code>/userinfo</code> or <code>/api/me</code> for the profile.</p>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Official CLI client</h2>
+      <p class="small muted">The openchat CLI is the public client <code>openchat-cli</code> with scopes <code>profile:read chat</code> and loopback callbacks. It uses PKCE S256 and refreshes tokens automatically.</p>
+    </div>`
   );
 }
 

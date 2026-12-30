@@ -107,7 +107,7 @@ def _popup(name, args, cwd, outside):
         print("  " + muted("│ ") + muted(note) + " " * max(0, inner - len(note)) + muted(" │"))
     print("  " + muted("╰─ ") + accent("[a]") + muted(" always  ")
           + accent("[y]") + muted(" approve  ") + accent("[n]") + muted(" reject  ")
-          + accent("›") + " ", end="", flush=True)
+          + accent("❯") + " ", end="", flush=True)
 
 
 def ask(cfg, session, name, args):

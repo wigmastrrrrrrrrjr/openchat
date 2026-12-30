@@ -12,8 +12,9 @@ import time
 from pathlib import Path
 
 ACCENT = "38;5;45"
-ACCENT_ALT = "38;5;75"
-MUTED = "38;5;244"
+ACCENT_ALT = "38;5;81"
+MUTED = "38;5;245"
+RULE = "38;5;238"
 OK = "38;5;42"
 WARN = "38;5;214"
 ERR = "38;5;203"
@@ -22,7 +23,7 @@ CODE = "38;5;252"
 THEMES = {
     "cyan": {
         "accent": "38;5;45",
-        "alt": "38;5;75",
+        "alt": "38;5;81",
         "logo": ["1;38;5;51", "1;38;5;45", "1;38;5;45", "1;38;5;39", "1;38;5;33"],
     },
     "violet": {
@@ -132,6 +133,23 @@ def chip(text):
     if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
         return text
     return f"\x1b[{CODE};48;5;236m {text} \x1b[0m"
+
+
+def width_of(text):
+    """Visible width of a string that may contain ANSI color codes."""
+    return len(re.sub(r"\x1b\[[0-9;]*m", "", text))
+
+
+def styled_word(word="openchat"):
+    """Gradient-colored wordmark."""
+    if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
+        return word
+    count = max(1, len(word) - 1)
+    out = []
+    for index, letter in enumerate(word):
+        slot = min(len(LOGO_GRADIENT) - 1, round(index * (len(LOGO_GRADIENT) - 1) / count))
+        out.append(color(letter, LOGO_GRADIENT[slot]))
+    return "".join(out)
 
 
 def short_path(value):
@@ -297,7 +315,7 @@ class MarkdownPrinter:
                 sys.stdout.write("  " + muted("│ ") + muted(" │ ").join(out) + muted(" │") + "\n")
 
             render(header, heading=True)
-            rule = "  " + muted("─" * (sum(widths) + 3 * (cols - 1) + 2))
+            rule = "  " + muted("─" * (sum(widths) + 3 * (cols - 1) + 6))
             sys.stdout.write(rule + "\n")
             for row in data:
                 render(row)
@@ -324,27 +342,36 @@ class MarkdownPrinter:
             sys.stdout.write("\n")
             return
         if re.match(r"^(-{3,}|\*{3,}|_{3,})$", stripped):
-            cols = min(shutil.get_terminal_size((80, 24)).columns - 4, 52)
-            sys.stdout.write(muted("  " + "─" * cols) + "\n")
+            cols = min(shutil.get_terminal_size((80, 24)).columns - 8, 44)
+            sys.stdout.write("  " + color("─" * max(cols, 12), RULE) + "\n")
             return
         heading = re.match(r"^(#{1,6})\s+(.*)$", stripped)
         if heading:
             text = inline_md(heading.group(2))
             level = len(heading.group(1))
-            if level == 1:
-                sys.stdout.write(bold(accent(text)) + "\n")
-            else:
-                sys.stdout.write(bold(text) + "\n")
+            bar = accent("▌ ") if level == 1 else accent_alt("▌ ")
+            sys.stdout.write("  " + bar + bold(text) + "\n")
             return
         if stripped.startswith(">"):
-            sys.stdout.write(accent("  ▏ ") + muted(inline_md(stripped.lstrip("> ").strip())) + "\n")
+            sys.stdout.write("  " + accent("▏ ") + muted(inline_md(stripped.lstrip("> ").strip())) + "\n")
             return
-        item = re.match(r"^([-*+])\s+(.*)$", line)
+        task = re.match(r"^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$", line)
+        if task:
+            indent, mark, text = task.groups()
+            box = ok("[x] ") if mark.lower() == "x" else muted("[ ] ")
+            sys.stdout.write("  " + indent + box + inline_md(text) + "\n")
+            return
+        numbered = re.match(r"^(\s*)(\d+)[.)]\s+(.*)$", line)
+        if numbered:
+            indent, number, text = numbered.groups()
+            sys.stdout.write("  " + indent + accent(f"{number}. ") + inline_md(text) + "\n")
+            return
+        item = re.match(r"^(\s*)([-*+])\s+(.*)$", line)
         if item:
-            indent = line[: len(line) - len(line.lstrip())]
-            sys.stdout.write(indent + accent("• ") + inline_md(item.group(2)) + "\n")
+            indent, _, text = item.groups()
+            sys.stdout.write("  " + indent + accent("• ") + inline_md(text) + "\n")
             return
-        sys.stdout.write(inline_md(line) + "\n")
+        sys.stdout.write("  " + inline_md(line) + "\n")
 
 def strip_html(text):
     text = re.sub(r"<((?:https?|mailto):[^>\s]+)>", r"\1", text)
@@ -374,23 +401,6 @@ def inline_md(text):
     return "".join(out)
 
 
-TOOL_GLYPH = {
-    "read": "◧",
-    "write": "✎",
-    "edit": "✎",
-    "bash": "$",
-    "ls": "▤",
-    "glob": "⌕",
-    "grep": "⌕",
-    "multi_edit": "✎",
-    "mkdir": "▣",
-    "move": "⇄",
-    "delete": "✕",
-    "tree": "▤",
-    "fetch": "⇣",
-}
-
-
 def tool_label(name, args):
     label = args.get("path") or args.get("command") or args.get("pattern") or ""
     if name == "bash":
@@ -405,9 +415,8 @@ def tool_label(name, args):
 
 
 def print_tool_call(name, args):
-    glyph = TOOL_GLYPH.get(name, "●")
     label = tool_label(name, args)
-    line = "  " + accent(glyph) + "  " + bold(name)
+    line = "  " + muted("╭─ ") + accent_alt(name)
     if label:
         line += "  " + muted(short_path(label))
     print(line.rstrip())
@@ -417,11 +426,11 @@ def print_diff(args):
     old = args.get("old", "")
     new = args.get("new", "")
     for line in old.splitlines()[:10]:
-        print("     " + muted("│ ") + err("- " + line))
+        print("  " + muted("│ ") + err("- " + line))
     for line in new.splitlines()[:10]:
-        print("     " + muted("│ ") + ok("+ " + line))
+        print("  " + muted("│ ") + ok("+ " + line))
     if len(old.splitlines()) > 10 or len(new.splitlines()) > 10:
-        print(muted("     │ …"))
+        print("  " + muted("│ ") + muted("…"))
 
 
 def tool_summary(name, result):
@@ -430,7 +439,8 @@ def tool_summary(name, result):
     if name == "bash":
         head = first[0] if first else ""
         extra = len(first) - 1
-        return head[:100] + (f" · {extra} more lines" if extra > 0 else "")
+        tail = f" · {extra} more line{'s' if extra != 1 else ''}" if extra > 0 else ""
+        return head[:100] + tail
     if name in ("read", "grep", "glob", "ls", "tree"):
         count = len([line for line in first if line.strip()])
         unit = "lines" if name in ("read", "tree") else "results"
@@ -443,13 +453,16 @@ def tool_summary(name, result):
 def print_tool_result(name, args, result, elapsed=None):
     if name == "edit":
         print_diff(args)
-        return
-    summary = tool_summary(name, result)
-    if summary:
-        line = muted("     └─ ") + muted(summary)
-        if elapsed and elapsed >= 0.4:
-            line += muted(f" · {elapsed:.1f}s")
-        print(line)
+        removed = len(args.get("old", "").splitlines())
+        added = len(args.get("new", "").splitlines())
+        line = "  " + muted("╰─ ") + err(f"-{removed}") + muted("  ") + ok(f"+{added}")
+    else:
+        summary = tool_summary(name, result) or "done"
+        failed = str(result).strip().lower().startswith(("error", "failed"))
+        line = "  " + muted("╰─ ") + (err(summary) if failed else muted(summary))
+    if elapsed and elapsed >= 0.4:
+        line += muted(f"  ·  {elapsed:.1f}s")
+    print(line)
 
 
 def context_estimate(messages):
@@ -457,18 +470,16 @@ def context_estimate(messages):
     return max(1, int(total / 4))
 
 
-LOGO_FONT = {
-    "o": ["████", "█  █", "█  █", "█  █", "████"],
-    "p": ["████", "█  █", "████", "█   ", "█   "],
-    "e": ["████", "█   ", "███ ", "█   ", "████"],
-    "n": ["█  █", "██ █", "█ ██", "█  █", "█  █"],
-    "c": ["████", "█   ", "█   ", "█   ", "████"],
-    "h": ["█  █", "█  █", "████", "█  █", "█  █"],
-    "a": [" ██ ", "█  █", "████", "█  █", "█  █"],
-    "t": ["███ ", " █  ", " █  ", " █  ", " █  "],
-}
-
-LOGO_GRADIENT = ["1;38;5;51", "1;38;5;45", "1;38;5;45", "1;38;5;39", "1;38;5;33"]
+LOGO_GRADIENT = [
+    "1;38;5;123",
+    "1;38;5;87",
+    "1;38;5;51",
+    "1;38;5;45",
+    "1;38;5;45",
+    "1;38;5;39",
+    "1;38;5;38",
+    "1;38;5;33",
+]
 
 
 def clear_screen():
@@ -478,46 +489,43 @@ def clear_screen():
     sys.stdout.flush()
 
 
-def render_logo():
-    rows = [""] * 5
-    for letter in "openchat":
-        glyph = LOGO_FONT[letter]
-        for i in range(5):
-            rows[i] += glyph[i] + "  "
-    return "\n".join(row.rstrip() for row in rows)
-
-
 def splash(cfg, session):
-    """Full-screen start card with a single input. Returns what was typed."""
+    """Welcome screen with status and a single input. Returns what was typed."""
     if not (sys.stdout.isatty() and sys.stdin.isatty()):
         return ""
     if os.environ.get("OPENCHAT_SKIP_SPLASH"):
         return ""
     from .config import version
+    from . import account
 
     if cfg.get("clear", True):
         clear_screen()
-    logo = render_logo()
-    width = max(len(line) for line in logo.splitlines())
     cols = shutil.get_terminal_size((80, 24)).columns
-    pad = " " * max(0, (min(cols, 80) - width) // 2)
-    print()
-    for line, code in zip(logo.splitlines(), LOGO_GRADIENT):
-        print(pad + color(line, code))
-    print()
-    print(pad + bold(accent("openchat")) + muted(" " + version())
-          + muted("  ·  ") + bold(cfg.get("model", "?")))
-    print(pad + muted(short_path(session.get("cwd", "?"))))
-    from . import account
-
+    width = min(max(cols - 6, 36), 66)
+    narrow = cols < 60
+    m = "  "
     signed = account.username()
-    print(pad + muted(("signed in as @" + signed) if signed else "not signed in · run openchat login"))
     print()
-    print(pad + accent("▸ ") + "ask anything, or describe what to build")
-    print(pad + muted("─" * min(width, 40)))
-    print(pad + muted("esc esc interrupts  ·  /help for commands"))
+    print(m + accent("◆") + "  " + styled_word() + "  " + muted(version()))
+    print(m + muted("a coding agent for your terminal"))
+    print()
+    print(m + muted(f"{'model':<9}") + bold(cfg.get("model", "?")))
+    print(m + muted(f"{'account':<9}") + (accent("@" + signed) if signed else muted("not signed in · run openchat login")))
+    cwd = short_path(session.get("cwd", "?"))
+    git = git_summary(session.get("cwd", ""))
+    folder = cwd
+    if git:
+        branch, changed = git
+        folder += muted("  ·  ") + accent_alt(branch)
+        if not narrow:
+            folder += muted(f"  ·  {changed} changed" if changed else "  ·  clean")
+    print(m + muted(f"{'folder':<9}") + folder)
+    print()
+    print(m + muted("─" * width))
+    print(m + accent("❯ ") + "ask anything, or describe what to build")
+    print(m + muted("/help commands") + muted("  ·  ") + muted("esc esc interrupts") + muted("  ·  ") + muted("/exit quits"))
     try:
-        return input("\n" + pad + bold(accent("› "))).strip()
+        return input("\n" + m + bold(accent("❯ "))).strip()
     except (EOFError, KeyboardInterrupt):
         print()
         raise SystemExit(0)
@@ -525,57 +533,50 @@ def splash(cfg, session):
 
 def boxed_banner(cfg, session):
     from .config import version
-
-    inner = 50
-    label_w = 8
-    title = f"openchat {version()}"
-    lead = len("─ " + title + " ")
-    top = "  " + muted("╭") + muted("─ ") + bold(accent(title)) + muted(" ")
-    top += muted("─" * max(1, inner + 2 - lead)) + muted("╮")
-    print()
-    print(top)
     from . import account
 
+    cols = shutil.get_terminal_size((80, 24)).columns
+    width = min(max(cols - 6, 36), 72)
+    narrow = cols < 60
+    m = "  "
     signed = account.username()
-    rows = [
-        ("model", bold(accent(cfg.get("model", "?")))),
-        ("account", bold(accent("@" + signed)) if signed else muted("not signed in")),
-        ("cwd", short_path(session.get("cwd", "?"))),
-    ]
+    status = accent("@" + signed) if signed else muted("signed out")
+    head = m + accent("◆") + "  " + styled_word() + "  " + muted(version())
+    gap = width + 2 - width_of(head) - width_of(status)
+    print()
+    if gap >= 2:
+        print(head + " " * gap + status)
+    else:
+        print(head)
+        print(m + status)
+
+    cwd = short_path(session.get("cwd", "?"))
+    model = bold(cfg.get("model", "?"))
+    line = m + muted("model ") + model + muted("  ·  ") + muted(cwd)
     git = git_summary(session.get("cwd", ""))
-    if git:
+    if git and not narrow:
         branch, changed = git
-        detail = muted(f"  ·  {changed} changed") if changed else muted("  ·  clean")
-        rows.append(("git", bold(accent(branch)) + detail))
-    if (Path(session.get("cwd", "")) / "OPENCHAT.md").is_file():
-        rows.append(("memory", muted("OPENCHAT.md")))
+        line += muted("  ·  ") + accent_alt(branch)
+        line += muted(f"  ·  {changed} changed" if changed else "  ·  clean")
+    print(line)
+
+    detail = [f"{len(session.get('messages', []))} messages"]
+    if not narrow:
+        detail.append(f"session {session.get('id', '?')}")
     todos = session.get("todos") or []
     if todos:
         open_count = len([task for task in todos if not task.get("done")])
-        rows.append(("todos", f"{open_count}/{len(todos)} open"))
+        detail.append(f"{open_count}/{len(todos)} todos")
     pins = session.get("pins") or []
-    if pins:
-        rows.append(("pinned", muted(f"{len(pins)} file{'s' if len(pins) != 1 else ''}")))
+    if pins and not narrow:
+        detail.append(f"{len(pins)} pinned")
+    if not narrow and (Path(session.get("cwd", "")) / "OPENCHAT.md").is_file():
+        detail.append("memory")
     if session.get("plan"):
-        rows.append(("mode", warn("plan")))
-    rows += [
-        ("scratch", muted(short_path(session.get("tmp", "?")))),
-        (
-            "session",
-            session.get("id", "?")
-            + muted(f"  ·  {len(session.get('messages', []))} messages"),
-        ),
-    ]
-    for key, styled in rows:
-        plain = re.sub(r"\x1b\[[0-9;]*m", "", styled)
-        plain = f"{key:<{label_w}}  {plain}"
-        if len(plain) > inner:
-            plain = plain[: inner - 1] + "…"
-            styled = plain
-        pad = " " * max(0, inner - len(plain))
-        print("  " + muted("│ ") + muted(f"{key:<{label_w}}") + "  " + styled + pad + muted(" │"))
-    print("  " + muted("╰" + "─" * (inner + 2) + "╯"))
-    print(muted("  type /help for commands, /exit to quit · esc esc interrupts"))
+        detail.append("plan mode")
+    print(m + muted("  ·  ".join(detail)))
+    print(m + muted("─" * width))
+    print(m + muted("/help") + muted(" commands  ·  ") + muted("esc esc") + muted(" interrupts  ·  ") + muted("/exit") + muted(" quits"))
 
 
 def print_footer(provider=None, model=None, elapsed=None, tools=0, ctx=None):
@@ -590,55 +591,71 @@ def print_footer(provider=None, model=None, elapsed=None, tools=0, ctx=None):
         parts.append(f"≈ {ctx:,} tok")
     if not parts:
         return
-    print("  " + muted("╰─ ") + muted(" · ").join(parts))
+    print("  " + ok("✓") + "  " + muted(" · ").join(parts))
 
 
 def print_help():
-    rows = [
-        ("/new", "start a fresh session"),
-        ("/sessions", "list recent sessions"),
-        ("/resume id", "switch to a saved session"),
-        ("/model [m]", "show or change the model"),
-        ("/login", "sign in to your openchat account"),
-        ("/whoami", "show the signed-in account"),
-        ("/logout", "sign out on this device"),
-        ("/cwd", "show the working directory"),
-        ("/paths", "show cwd, project and scratch folders"),
-        ("/compact", "summarize history to free up context"),
-        ("/todo", "session task list (add/done/rm)"),
-        ("/pin [file]", "keep files in context"),
-        ("/snapshot", "zip the project for safe experiments"),
-        ("/restore", "roll files back to the last snapshot"),
-        ("/status", "git status at a glance"),
-        ("/diff", "show the working tree diff"),
-        ("/stats", "session counters and context size"),
-        ("/context", "what is being sent to the model"),
-        ("/plan", "switch to plan-only mode"),
-        ("/config", "view or set config values"),
-        ("/env", "environment variables openchat sees"),
-        ("/edit", "compose this prompt in $EDITOR"),
-        ("/prompt", "saved prompt snippets"),
-        ("/search", "search past sessions"),
-        ("/version", "print the version"),
-        ("/retry", "run the last message again"),
-        ("/undo", "revert the last file change"),
-        ("/changes", "files changed this session"),
-        ("/export [f]", "save a markdown transcript"),
-        ("/theme [t]", "switch color theme"),
-        ("/init", "create OPENCHAT.md project memory"),
-        ("/doctor", "check config and connectivity"),
-        ("/clear", "clear the screen"),
-        ("/think", "toggle showing the model's reasoning"),
-        ("/update", "reinstall the latest release"),
-        ("/exit", "quit"),
+    groups = [
+        ("chat", [
+            ("/new", "start a fresh session"),
+            ("/retry", "run the last message again"),
+            ("/undo", "revert the last file change"),
+            ("/compact", "summarize history to free up context"),
+            ("/think", "toggle showing the model's reasoning"),
+            ("/plan", "switch to plan-only mode"),
+            ("/export [f]", "save a markdown transcript"),
+            ("/clear", "clear the screen"),
+        ]),
+        ("sessions", [
+            ("/sessions", "list recent sessions"),
+            ("/resume id", "switch to a saved session"),
+            ("/search", "search past sessions"),
+        ]),
+        ("files & context", [
+            ("/cwd", "show the working directory"),
+            ("/paths", "show cwd, project and scratch folders"),
+            ("/pin [file]", "keep files in context"),
+            ("/snapshot", "zip the project for safe experiments"),
+            ("/restore", "roll files back to the last snapshot"),
+            ("/changes", "files changed this session"),
+            ("/diff", "show the working tree diff"),
+            ("/status", "git status at a glance"),
+            ("/context", "what is being sent to the model"),
+            ("/init", "create OPENCHAT.md project memory"),
+        ]),
+        ("account", [
+            ("/login", "sign in to your openchat account"),
+            ("/signup", "create an account"),
+            ("/whoami", "show the signed-in account"),
+            ("/logout", "sign out on this device"),
+        ]),
+        ("setup", [
+            ("/model [m]", "show or change the model"),
+            ("/config", "view or set config values"),
+            ("/env", "environment variables openchat sees"),
+            ("/theme [t]", "switch color theme"),
+            ("/prompt", "saved prompt snippets"),
+            ("/edit", "compose this prompt in $EDITOR"),
+            ("/doctor", "check config and connectivity"),
+            ("/update", "reinstall the latest release"),
+            ("/version", "print the version"),
+            ("/stats", "session counters and context size"),
+            ("/todo", "session task list (add/done/rm)"),
+            ("/exit", "quit"),
+        ]),
     ]
-    print("  " + bold(accent("commands")))
-    for command, description in rows:
-        print("    " + accent(f"{command:<12}") + muted(description))
-    print("    " + accent(f"{'esc esc':<12}") + muted("interrupt the current response"))
-    print("    " + accent(f"{'approvals':<12}") + muted("shell + outside paths ask first"))
     print()
-    print("  " + muted("serve mode  ") + accent("openchat serve --port 8787"))
+    print("  " + bold(accent("commands")))
+    for name, rows in groups:
+        print()
+        print("  " + muted(name.upper()))
+        for command, description in rows:
+            print("    " + accent(f"{command:<13}") + muted(description))
+    print()
+    print("  " + accent("esc esc") + muted("  interrupt the current response"))
+    print("  " + accent("approvals") + muted("  shell + outside paths ask first"))
+    print()
+    print("  " + muted("serve mode  ") + accent_alt("openchat serve --port 8787"))
 
 
 def render_history(session):
@@ -654,9 +671,9 @@ def render_history(session):
             print()
             body = str(message.get("content", ""))
             lines = body.splitlines() or [""]
-            print(bold(accent("› ")) + lines[0])
+            print("  " + bold(accent("❯ ")) + lines[0])
             for line in lines[1:]:
-                print("  " + line)
+                print("    " + line)
         elif message.get("role") == "assistant":
             for call in message.get("tool_calls") or []:
                 fn = call.get("function") or {}
@@ -672,15 +689,16 @@ def render_history(session):
                 printer.flush()
         elif message.get("role") == "tool":
             name, args = names.get(message.get("tool_call_id"), ("tool", {}))
-            glyph = TOOL_GLYPH.get(name, "●")
             label = tool_label(name, args)
-            line = "  " + dim(glyph) + "  " + bold(name)
+            line = "  " + muted("╭─ ") + accent_alt(name)
             if label:
-                line += "  " + dim(short_path(label))
+                line += "  " + muted(short_path(label))
             print(line.rstrip())
             if name == "edit":
                 print_diff(args)
+                removed = len(args.get("old", "").splitlines())
+                added = len(args.get("new", "").splitlines())
+                print("  " + muted("╰─ ") + err(f"-{removed}") + muted("  ") + ok(f"+{added}"))
             else:
-                summary = tool_summary(name, message.get("content", ""))
-                if summary:
-                    print(dim("     └─ ") + dim(summary))
+                summary = tool_summary(name, message.get("content", "")) or "done"
+                print("  " + muted("╰─ ") + muted(summary))
